@@ -42,20 +42,28 @@ jobs:
         run: python -m pip install -r config/requirements-build.txt
       - name: Сборка
         run: python packaging/build.py
-      - name: Проверка (macOS)
-        if: runner.os == 'macOS'
+      - name: Проверка запуска упакованного скрипта
+        shell: python
         run: |
-          out=$(dist/OzonReportX.app/Contents/MacOS/OzonReportX dist/OzonReportX.app/Contents/Frameworks/scripts/_auto_update.py)
-          echo "$out"
-          grep -Fx "Текущая версия: $(cat version.txt)" <<< "$out"
-      - name: Проверка (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $out = & dist\OzonReportX\OzonReportX.exe dist\OzonReportX\_internal\scripts\_auto_update.py
-          $out
-          if ($LASTEXITCODE -ne 0 -or $out -notcontains "Текущая версия: $(Get-Content version.txt)") { exit 1 }
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          if sys.platform == "win32":
+              bundle = Path("dist/OzonReportX")
+              executable = bundle / "OzonReportX.exe"
+              scripts = bundle / "_internal/scripts"
+          else:
+              bundle = Path("dist/OzonReportX.app/Contents")
+              executable = bundle / "MacOS/OzonReportX"
+              scripts = bundle / "Frameworks/scripts"
+          run = subprocess.run([executable, scripts / "_auto_update.py"], input="",
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", timeout=90)
+          print(run.stdout, flush=True)
+          run.check_returncode()
+          version = Path("version.txt").read_text(encoding="utf-8").strip()
+          if f"Текущая версия: {version}" not in run.stdout.splitlines():
+              sys.exit("Приложение не передало версию в stdout")
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}
