@@ -196,3 +196,5 @@ class AccrualTests(unittest.TestCase):
         self.assertIn("abc", book["Данные"]["K2"].value)
         self.assertIsNone(book["Данные"]["Q2"].value)
         self.assertEqual(book["Сводка"]["C6"].value, "—")
+        self.assertEqual(book["Заказы"]["M2"].value, "—")
+        self.assertIn("SUBTOTAL(103,M2:M2)", book["Заказы"]["M3"].value)

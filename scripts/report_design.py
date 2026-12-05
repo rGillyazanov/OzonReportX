@@ -353,6 +353,8 @@ def build_orders(ws, orders):
     for i, o in enumerate(sorted(orders, key=lambda o: (o["date"] or date.min, o["number"])), start=2):
         values = [o["date"], o["number"], o["name"], o["article"], o["scheme"], o["status"], o["qty"], o["price"],
                   o["commission"], o["logistics"], o["accrued"], o["cost"], o["profit"], o["note"]]
+        if o["raw_status"] in ("delivered", "returned", "partial_return") and o["cost"] is None:
+            values[11:13] = ["—", "—"]
         for col, v in enumerate(values, start=1):
             ws.cell(row=i, column=col, value=v)
         ws.cell(row=i, column=1).number_format = DATE
@@ -371,7 +373,12 @@ def build_orders(ws, orders):
     ws.cell(row=total, column=1, value="Итого (по видимым строкам)").font = Font(bold=True)
     for col in range(7, 14):
         letter = get_column_letter(col)
-        c = ws.cell(row=total, column=col, value=f"=SUBTOTAL(109,{letter}2:{letter}{last})")
+        cells = f"{letter}2:{letter}{last}"
+        formula = f"SUBTOTAL(109,{cells})"
+        if col in (12, 13):
+            # A visible unknown cost/profit is text. Filtered rows must not suppress a known subtotal.
+            formula = f'IF(SUBTOTAL(103,{cells})>SUBTOTAL(102,{cells}),"—",{formula})'
+        c = ws.cell(row=total, column=col, value="=" + formula)
         c.number_format = INT if col == 7 else (RUB_KOP if col == 13 else MONEY)
         c.font = Font(bold=True)
     for col in range(1, 15):
