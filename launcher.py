@@ -6,7 +6,6 @@
 и приложение запускает свои скрипты этим же файлом (app_paths.script_command).
 """
 
-import io
 import multiprocessing
 import os
 import runpy
@@ -15,12 +14,28 @@ from pathlib import Path
 
 
 def _utf8_stream(stream, fd):
-    """В оконной сборке Windows sys.stdout бывает None, хотя родитель передал трубу."""
-    if stream is None:
+    """Use the pipes supplied by the parent even with the Windows GUI bootloader."""
+    if os.name == "nt" and getattr(sys, "frozen", False):
+        import _winapi
+        import msvcrt
+
+        mode = "r" if fd == 0 else "w"
+        standard_handles = (_winapi.STD_INPUT_HANDLE, _winapi.STD_OUTPUT_HANDLE, _winapi.STD_ERROR_HANDLE)
         try:
-            stream = io.TextIOWrapper(os.fdopen(fd, "wb", buffering=0), encoding="utf-8", errors="replace")
+            inherited = _winapi.GetStdHandle(standard_handles[fd])
+            process = _winapi.GetCurrentProcess()
+            duplicate = _winapi.DuplicateHandle(process, inherited, process, 0, False, _winapi.DUPLICATE_SAME_ACCESS)
+            flags = os.O_BINARY | (os.O_RDONLY if fd == 0 else os.O_WRONLY)
+            try:
+                descriptor = msvcrt.open_osfhandle(duplicate, flags)
+            except OSError:
+                _winapi.CloseHandle(duplicate)
+                raise
+            return open(descriptor, mode, encoding="utf-8", errors="replace", buffering=1)
         except OSError:
-            stream = open(os.devnull, "w", encoding="utf-8")
+            return open(os.devnull, mode, encoding="utf-8")
+    if stream is None:
+        return open(os.devnull, "r" if fd == 0 else "w", encoding="utf-8")
     try:
         stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     except (AttributeError, ValueError):
@@ -29,6 +44,7 @@ def _utf8_stream(stream, fd):
 
 
 def run_script(path: str, args: list[str]) -> None:
+    sys.stdin = _utf8_stream(sys.stdin, 0)
     sys.stdout = _utf8_stream(sys.stdout, 1)
     sys.stderr = _utf8_stream(sys.stderr, 2)
     script = Path(path).resolve()
