@@ -16,7 +16,7 @@ except ModuleNotFoundError:
     from app_paths import CODE_ROOT, DATA_ROOT, FROZEN
 
 # Конфигурация
-GITHUB_REPO = "Alator2001/OzonReportX"
+GITHUB_REPO = "rGillyazanov/OzonReportX"
 CURRENT_VERSION = "1.0.0"
 # В сборке version.txt кладётся внутрь при сборке (packaging/build.py), из исходников — лежит в корне репозитория.
 VERSION_FILE = CODE_ROOT / "version.txt"

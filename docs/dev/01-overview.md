@@ -221,7 +221,7 @@ Python — **3.14** (`.python-version`). Ключевые библиотеки: 
 ## Обновление и перенос
 
 **Автообновление** (`scripts/_auto_update.py`): читает `version.txt`, спрашивает GitHub
-`releases/latest` репозитория `Alator2001/OzonReportX`, сравнивает версии (`packaging.version`),
+`releases/latest` репозитория `rGillyazanov/OzonReportX`, сравнивает версии (`packaging.version`),
 делает резервную копию в `../backup_v<версия>`, скачивает zipball и заменяет файлы через
 промежуточную папку с откатом при ошибке. Не трогает пользовательские данные из списка `preserve`
 (`.env`, `costs.xlsx`, папки отчётов и т. п.); файлы, исключённые из Git, в zipball и так не попадают.

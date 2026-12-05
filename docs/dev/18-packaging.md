@@ -56,7 +56,7 @@ python в сборке нет, поэтому команда — `[сборка,
 
 ```bash
 .venv/bin/pip install -r config/requirements-build.txt
-.venv/bin/python packaging/build.py            # версия — из README.md, или --version 3.4.0
+.venv/bin/python packaging/build.py            # версия — из version.txt, или --version 3.4.0
 ```
 
 Результат — `dist/OzonReportX-<версия>-macOS-<arm64|x86_64>.zip` или `dist/OzonReportX-<версия>-Windows.zip`
@@ -69,9 +69,12 @@ python в сборке нет, поэтому команда — `[сборка,
 
 ## Релиз — `.github/workflows/build.yml`
 
-На публикацию релиза (или вручную с тегом) собирает на `macos-14` (Apple Silicon), `macos-15-intel` и
-`windows-latest`, запускает в сборке `_auto_update.py` (скрипт выполняется, вывод доходит, версия верная)
-и прикладывает архивы к релизу (`gh release upload --clobber`).
+В Actions откройте «Сборка приложения» и выберите ветку релиза. Версия берётся из `version.txt`.
+Сборка создаёт ZIP для Windows, Mac с Apple Silicon и Mac с Intel. На каждой платформе запускается
+упакованное приложение. После успешной проверки трёх архивов workflow прикрепляет их к GitHub Release.
+По умолчанию создаётся черновик. Флажок «Опубликовать релиз» делает его доступным для скачивания.
+
+Для пересборки укажите существующий тег. Публикация релиза вручную также запускает сборку из его тега.
 
 ## Обновление
 
