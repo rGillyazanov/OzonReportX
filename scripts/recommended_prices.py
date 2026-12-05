@@ -30,9 +30,11 @@ from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.utils import get_column_letter
 from dotenv import load_dotenv
 try:
+    from scripts.margin_price import price_at_margin
     from scripts.report_book import data_sheet_name
     from scripts.report_paths import ozon_report_path
 except ModuleNotFoundError:
+    from margin_price import price_at_margin
     from report_book import data_sheet_name
     from report_paths import ozon_report_path
 try:
@@ -1196,19 +1198,16 @@ def compute_prices(
     => x = (cost + logistics) / (1 - commission - margin)
 
     Пример: себестоимость 250 ₽, логистика 150 ₽, комиссия 50%, маржа 20%:
-    x = (250 + 150) / (1 - 0.5 - 0.2) = 400 / 0.3 = 1333 ₽.
-    Проверка: (1333 - 667 - 150 - 250) / 1333 = 0.2 ✓
+    x = (250 + 150) / (1 - 0.5 - 0.2) = 400 / 0.3 ≈ 1333.33 ₽. Минимальная целая цена — 1334 ₽.
+    Цены округляются вверх до целого рубля.
 
-    Если знаменатель <= 0 или cost <= 0, возвращаем (None, None).
+    Недостижимая цель даёт None для соответствующей цены.
     """
     if cost is None or cost <= 0:
         return None, None
-    base = cost + max(0.0, logistics or 0.0)
-    denom_min = 1.0 - commission_rate - min_margin
-    denom_desired = 1.0 - commission_rate - desired_margin
-    if denom_min <= 0 or denom_desired <= 0:
-        return None, None
-    return round(base / denom_min), round(base / denom_desired)
+    logistics = max(0, logistics or 0)
+    return (price_at_margin(cost, logistics, commission_rate, 0, min_margin),
+            price_at_margin(cost, logistics, commission_rate, 0, desired_margin))
 
 
 def compute_current_margin(price: float | None, cost: float, commission_rate: float, logistics: float) -> float | None:

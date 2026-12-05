@@ -33,6 +33,7 @@ for path in (str(code_root), str(script_dir)):
         sys.path.insert(0, path)
 
 from scripts.file_io import atomic_output_path  # noqa: E402
+from scripts.margin_price import price_at_margin
 from scripts.wb_finance import load_report  # noqa: E402
 
 PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
@@ -253,10 +254,7 @@ def commission_share(article: str, costs: Dict[str, Any], tariff: Optional[Dict[
 
 
 def price_for_margin(cost: float, logistics: float, commission: float, acquiring: float, margin: float) -> Optional[int]:
-    share = 1 - commission - acquiring - margin
-    if cost <= 0 or share <= 1e-9:  # 1 − 0,70 − 0,05 − 0,25 в float — не ноль, а 5e-17
-        return None
-    return round((cost + logistics) / share)
+    return price_at_margin(cost, logistics, commission, acquiring, margin)
 
 
 def discount_for(price_before: float, target: Optional[float]) -> Optional[int]:

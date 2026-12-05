@@ -65,11 +65,23 @@ class AllocationTests(unittest.TestCase):
     def test_loss_month_owes_no_profit(self):
         jun = date(2026, 6, 1)
         parts, closed, rest = ps.allocate([(jun, {"Себестоимость": 1000, "Прибыль": -200})], [(date(2026, 7, 1), 1000)])
-        self.assertEqual(closed[jun], {"Себестоимость": 1000, "Прибыль": 0})
-        self.assertEqual(rest, 0)
+        self.assertEqual(closed[jun], {"Себестоимость": 800, "Прибыль": 0})
+        self.assertEqual(rest, 200)
 
 
 class ReportWritingTests(unittest.TestCase):
+    def test_full_payment_closes_loss_month(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports" / "Ozon" / "2025"
+            reports.mkdir(parents=True)
+            path = report(reports / "Март 2025.xlsx", cost=1000, profit=-200)
+            result = ps.update_reports(Path(tmp), today=date(2025, 4, 1),
+                                       fetch=balance_api({"2025-03-31": 800}))
+            self.assertIsNone(result["first_open_month"])
+            book = load_workbook(path)
+            self.addCleanup(book.close)
+            self.assertEqual((book.active["Y2"].value, book.active["X7"].value), (0, "Да"))
+
     def test_reports_get_payout_rows_and_closing_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             reports = Path(tmp) / "reports"

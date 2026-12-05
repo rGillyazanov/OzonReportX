@@ -143,11 +143,16 @@ def read_obligations(path: Path) -> dict[str, int]:
             if isinstance(label, str) and isinstance(value, (int, float)):
                 values.setdefault(label.strip(), value)
     if COST_LABEL not in values or PROFIT_LABEL not in values:
-        raise ValueError(f"в отчёте {path.name} нет показателей «{COST_LABEL}» и «{PROFIT_LABEL}»")
+        raise ValueError(f"Для сверки выплат заполните себестоимость и проверьте возвраты в отчёте {path.name}.")
     return {COST: abs(_kopecks(values[COST_LABEL])), PROFIT: _kopecks(values[PROFIT_LABEL])}
 
 
 # ── Распределение ────────────────────────────────────────────────────────────
+
+def due_by_kind(amounts):
+    profit = amounts[PROFIT]
+    return {COST: max(0, amounts[COST] + min(profit, 0)), PROFIT: max(0, profit)}
+
 
 def allocate(obligations: list[tuple[date, dict[str, int]]], payouts: list[tuple[date, int]]):
     """Гасит начисления выплатами по порядку: месяц за месяцем, внутри месяца сначала себестоимость.
@@ -155,7 +160,7 @@ def allocate(obligations: list[tuple[date, dict[str, int]]], payouts: list[tuple
     Убыточный месяц (отрицательная прибыль) не создаёт долга по прибыли.
     Возвращает ({месяц: [(дата, сумма, на что, сумма всей выплаты)]}, {месяц: {вид: закрыто}}, остаток).
     """
-    buckets = [[month, kind, max(amounts[kind], 0)] for month, amounts in obligations for kind in (COST, PROFIT)]
+    buckets = [[month, kind, due] for month, amounts in obligations for kind, due in due_by_kind(amounts).items()]
     parts = {month: [] for month, _ in obligations}
     closed = {month: {COST: 0, PROFIT: 0} for month, _ in obligations}
     index = 0
@@ -204,7 +209,7 @@ def write_settlement(path: Path, amounts: dict[str, int], parts, closed: dict[st
 
         done = True
         for top, kind in ((1, COST), (4, PROFIT)):
-            due = max(amounts[kind], 0)
+            due = due_by_kind(amounts)[kind]
             left = due - closed[kind]
             done = done and left == 0
             ws.cell(row=top, column=23, value=kind)
@@ -245,7 +250,7 @@ def update_reports(root, today: date | None = None, fetch=get_balance_report) ->
     for (month, path), (_, amounts) in zip(reports, obligations):
         write_settlement(path, amounts, parts[month], closed[month], total_paid, unallocated)
     open_months = [m for m, a in obligations
-                   if closed[m][COST] < a[COST] or closed[m][PROFIT] < max(a[PROFIT], 0)]
+                   if any(closed[m][kind] < due for kind, due in due_by_kind(a).items())]
     return {
         "paid": _rub(total_paid),
         "cost": _rub(sum(a[COST] for _, a in obligations)),

@@ -6,6 +6,7 @@ import shutil
 import importlib
 from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
+from collections import Counter
 from decimal import Decimal
 from typing import List, Dict, Any, Optional
 
@@ -138,17 +139,18 @@ def load_cost_map():
                     if not key:
                         continue
                     try:
-                        value = float(row.get(cost_col, 0) or 0)
+                        value = float(row[cost_col])
                     except Exception:
                         continue
-                    mapping[key] = value
+                    if pd.notna(value) and 0 <= value < float("inf"):
+                        mapping[key] = value
 
                 print(f"🧾 Загружена карта себестоимости из {os.path.basename(path)}: {len(mapping)} записей")
                 return mapping
             except Exception as e:
                 print(f"⚠️ Не удалось прочитать {os.path.basename(path)}: {e}")
 
-    print("ℹ️ Файл себестоимости не найден (costs.xlsx). Будет использовано значение 0.")
+    print("ℹ️ Нет справочника себестоимости. Прибыль по продажам не рассчитана.")
     return {}
 
 # Импорт функций для работы с Performance API
@@ -302,8 +304,37 @@ def _is_account_charge(accrual: Dict[str, Any]) -> bool:
     return not number or "-" not in str(number)
 
 
+def _posting_accrual_index(numbers, session):
+    """Find booking days and return quantities. Monetary totals still come from by-day."""
+    dates = set()
+    quantities = Counter()
+    for start in range(0, len(numbers), 200):
+        batch = numbers[start:start + 200]
+        response = session.post("https://api-seller.ozon.ru/v1/finance/accrual/postings",
+                                headers=HEADERS, json={"posting_numbers": batch}, timeout=(10, 60))
+        response.raise_for_status()
+        groups = response.json()["posting_accruals"]
+        for group in groups:
+            number = group["posting_number"]
+            if number not in batch:
+                raise ValueError("В ответе Ozon постороннее отправление.")
+            for row in group["accruals"]:
+                day = isoparse(row["accrual_date"]).date()
+                dates.add(day)
+                price = row.get("seller_price")
+                if price and _accrual_money(price) < 0:
+                    sku = str(row.get("sku") or "")
+                    key = (number, day, sku)
+                    quantity = row.get("quantity")
+                    if not quantity:
+                        quantities[key] = None
+                    elif quantities[key] is not None:
+                        quantities[key] += abs(int(quantity))
+    return dates, quantities
+
+
 def get_transactions_by_posting(date_from, date_to, session: Optional[requests.Session] = None,
-                                account_charges: Optional[List[Dict[str, Any]]] = None):
+                                account_charges: Optional[List[Dict[str, Any]]] = None, posting_numbers=None):
     """Load daily accruals once, preserving the report's transaction field names.
 
     /v3/finance/transaction/list was retired on 2026-09-08. Daily accruals
@@ -312,14 +343,24 @@ def get_transactions_by_posting(date_from, date_to, session: Optional[requests.S
     """
     if session is None:
         with create_session() as owned_session:
-            return get_transactions_by_posting(date_from, date_to, owned_session, account_charges)
+            return get_transactions_by_posting(date_from, date_to, owned_session, account_charges, posting_numbers)
     day = isoparse(date_from).date()
     end = isoparse(date_to).date()
     if day > end:
         raise ValueError("Начало периода позже конца.")
-    end = min(end, datetime.now(timezone.utc).date())
+    today = datetime.now(timezone.utc).date()
+    end = min(end, today)
+    days = {day + timedelta(days=i) for i in range((end - day).days + 1)}
+    return_quantities = Counter()
+    if posting_numbers:
+        posting_days, return_quantities = _posting_accrual_index(sorted(posting_numbers), session)
+        # Some services (e.g. acquiring) only appear in by-day. Keep the existing next-month
+        # coverage for those, then add any later days identified for these postings.
+        days.update(end + timedelta(days=i) for i in range(1, min(21, (today - end).days) + 1))
+        days.update(d for d in posting_days if end < d <= today)
     result = {}
-    while day <= end:
+    assigned_returns = set()
+    for day in sorted(days):
         date = day.isoformat()
         last_id = ""
         seen_cursors = {last_id}
@@ -338,7 +379,7 @@ def get_transactions_by_posting(date_from, date_to, session: Optional[requests.S
                     number = accrual.get("unit_number")
                     if _is_account_charge(accrual):
                         # Кросс-докинг, обработка поставки, ранний вывод и т.п. — расходы месяца, а не заказа.
-                        if account_charges is not None:
+                        if account_charges is not None and day <= end:
                             fee = accrual.get("non_item_fee") or {}
                             account_charges.append({
                                 "date": str(accrual.get("date") or date)[:10],
@@ -351,6 +392,9 @@ def get_transactions_by_posting(date_from, date_to, session: Optional[requests.S
                         continue  # Account-wide charges have no posting to attach to.
                     if not isinstance(number, str):
                         raise ValueError("Некорректный номер отправления в начислении.")
+                    if posting_numbers is not None and number not in posting_numbers:
+                        continue
+                    returned_skus = set()
                     sale = Decimal(0)
                     commission = Decimal(0)
                     has_commission_data = False
@@ -358,8 +402,17 @@ def get_transactions_by_posting(date_from, date_to, session: Optional[requests.S
                         details = product.get("commission")
                         if details:
                             has_commission_data = True
-                            sale += _accrual_money(details["seller_price"])
+                            seller_price = _accrual_money(details["seller_price"])
+                            sale += seller_price
+                            if seller_price < 0:
+                                returned_skus.add(str(product.get("sku") or ""))
                             commission += _accrual_money(details["sale_commission"])
+                    returned_units = {}
+                    for sku in returned_skus:
+                        key = (number, day, sku)
+                        if key not in assigned_returns:
+                            returned_units[sku] = return_quantities.get(key)
+                            assigned_returns.add(key)
                     result.setdefault(number, []).append({
                         "amount": _accrual_money(accrual["total_amount"]),
                         "sale_commission": commission,
@@ -368,7 +421,10 @@ def get_transactions_by_posting(date_from, date_to, session: Optional[requests.S
                         # as its own "Возврат" entry). The posting's own status stays "delivered"
                         # forever in this case — Ozon does not reflect post-delivery returns there —
                         # so this is the only reliable signal that the item came back.
-                        "is_return": sale < 0,
+                        "is_return": bool(returned_skus),
+                        # The posting endpoint gives quantities per booking day. Attach each group only once.
+                        "returned_units": returned_units,
+                        "returned_skus": returned_skus,
                         # Whether this accrual actually carried commission data at all, as opposed to
                         # being a delivery/service-fee-only entry (commission: null). Distinguishes a
                         # sale genuinely netted to zero by a same-period return from a posting whose
@@ -385,7 +441,6 @@ def get_transactions_by_posting(date_from, date_to, session: Optional[requests.S
             except Exception as exc:
                 raise RuntimeError(f"Не удалось загрузить начисления за {date}. {exc}") from exc
         print(f"💳 Начисления загружены за {date}", flush=True)
-        day += timedelta(days=1)
     return result
 
 
@@ -434,10 +489,39 @@ def _safe_save_excel(df: pd.DataFrame, output_file: str, sheet_name: str = "Shee
     return output_file
 
 # 📊 Преобразуем данные в Excel
+def _sold_cost(items, transactions, cost_map, returned):
+    """Cost of units kept by the buyer, or an explicit reason it cannot be calculated."""
+    units = Counter()
+    offers = {}
+    for item in items:
+        offer = _normalize_articul_key(str(item.get("offer_id") or ""))
+        sku = str(item.get("sku") or offer)
+        units[sku] += int(item.get("quantity") or 0)
+        offers[sku] = offer
+    if returned and sum(units.values()) == 1:
+        return 0.0, 0
+    if returned:
+        refunded = Counter()
+        expected = set()
+        for trans in transactions:
+            if trans.get("is_return"):
+                expected.update(trans.get("returned_skus") or {""})
+                counted = trans.get("returned_units") or {}
+                if any(not q for q in counted.values()):
+                    return "Неизвестно количество возвращённых товаров", None
+                refunded.update(counted)
+        if (not expected or expected != set(refunded)
+                or any(q <= 0 or q > units[sku] for sku, q in refunded.items())):
+            return "Неизвестно количество возвращённых товаров", None
+        units.subtract(refunded)
+    missing = [offers[sku] for sku, q in units.items() if q and offers[sku] not in cost_map]
+    if missing:
+        return "Нет себестоимости: " + ", ".join(missing), sum(units.values())
+    return -sum(cost_map[offers[sku]] * q for sku, q in units.items() if q), sum(units.values())
+
+
 def to_excel(postings, date_from, date_to, month, year, output_file=None, session: Optional[requests.Session] = None,
              cost_overrides: Optional[Dict[str, float]] = None):
-    from datetime import datetime
-    import pandas as pd
     session = session or create_session()
 
     rows = []
@@ -454,18 +538,10 @@ def to_excel(postings, date_from, date_to, month, year, output_file=None, sessio
     # Себестоимость на месяц отчёта (например, при пересборке старых месяцев) поверх costs.xlsx.
     for articul, unit_cost in (cost_overrides or {}).items():
         cost_map[_normalize_articul_key(str(articul))] = float(unit_cost)
-    # Ozon's sale-with-commission accrual typically lands 2-19 days after shipment (median ~6,
-    # verified against real August data) — not just for orders shipped at month-end. Postings stay
-    # scoped to the calendar month (date_from/date_to below), but accruals are fetched with a lookahead
-    # past month-end so a posting shipped this month isn't reported as "ожидает расчёта" just because
-    # Ozon's own commission bookkeeping runs behind the shipment date. get_transactions_by_posting
-    # already clamps to "today", so this is a no-op when the report is generated soon after month-end.
-    ACCRUAL_LOOKAHEAD_DAYS = 21
-    accrual_date_to = (isoparse(date_to) + timedelta(days=ACCRUAL_LOOKAHEAD_DAYS)).isoformat()
-    account_charges: List[Dict[str, Any]] = []
-    transactions_by_posting = (
-        get_transactions_by_posting(date_from, accrual_date_to, session, account_charges=account_charges) if postings else {}
-    )
+    account_charges = []
+    posting_numbers = {p["posting_number"] for p in postings}
+    transactions_by_posting = get_transactions_by_posting(
+        date_from, date_to, session, account_charges=account_charges, posting_numbers=posting_numbers)
 
     for idx, post in enumerate(postings, start=1):
         posting_number = post.get("posting_number", "")
@@ -514,17 +590,6 @@ def to_excel(postings, date_from, date_to, month, year, output_file=None, sessio
                 offer_ids_list.append(oid)
         offer_ids_joined = ", ".join(offer_ids_list)
 
-        # Себестоимость (по всем товарам, со знаком минус)
-        cost_price = 0.0
-        for it in items:
-            oid = str(it.get("offer_id", "") or "").strip()
-            q = int(it.get("quantity", 0) or 0)
-
-            # Совпадение по offer_id (ключ нормализован: 12345 и 12345.0 из Excel → один ключ)
-            oid_norm = _normalize_articul_key(oid)
-            unit_cost = float(cost_map.get(oid_norm, 0) or 0) if oid_norm else 0.0
-            cost_price -= unit_cost * q
-
         # Суммируем итог каждого начисления один раз; детали не прибавляем повторно.
         amount = 0.0
         sale_commission = 0.0
@@ -572,17 +637,6 @@ def to_excel(postings, date_from, date_to, month, year, output_file=None, sessio
             delivery_cost_cell = "-"
             profit_cell = amount
             cost_price = 0.0   # ← себестоимость обнуляем при отмене
-        elif status == "delivered" and was_returned:
-            # Ozon never updates posting status for a post-delivery return — it stays "delivered"
-            # forever, with the return visible only in the accruals (see was_returned above). Report
-            # it as "returned" so the cost of goods isn't charged for stock that came back, and so it
-            # counts correctly in calc_business_indicators()'s per-status totals below.
-            status = "returned"
-            amount_cell = amount
-            sale_commission_cell = sale_commission
-            delivery_cost_cell = amount - price - sale_commission
-            cost_price = 0.0
-            profit_cell = amount
         elif status == "delivered" and not has_commission_data:
             # No sale-with-commission accrual for this posting fell inside the requested period —
             # either it's simply dated into a different month (common near month boundaries: shipped
@@ -601,17 +655,16 @@ def to_excel(postings, date_from, date_to, month, year, output_file=None, sessio
             delivery_cost_cell = sale_commission_cell
             cost_price = 0.0
             profit_cell = sale_commission_cell
-        elif status == "delivered":
+        elif status in ("delivered", "returned"):
             amount_cell = amount
             sale_commission_cell = sale_commission
             delivery_cost_cell = amount - price - sale_commission
-            profit_cell = amount + cost_price
-        elif status == "returned":
-            amount_cell = amount
-            sale_commission_cell = sale_commission
-            delivery_cost_cell = amount - price - sale_commission
-            cost_price = 0.0
-            profit_cell = amount
+            if was_returned:
+                status = "returned"
+            cost_price, quantity_total = _sold_cost(items, transactions, cost_map, status == "returned")
+            if status == "returned" and quantity_total:
+                status = "partial_return"
+            profit_cell = amount + cost_price if isinstance(cost_price, (int, float)) else cost_price
         else:
             amount_cell = "-"
             sale_commission_cell = "-"
@@ -877,7 +930,7 @@ def calc_business_indicators(
         sales_revenue = 0
         for status_cell, price_cell in zip(ws["A"][1:], ws["F"][1:]):
             status_text = str(status_cell.value or "").strip().lower()
-            if status_text in ("delivered", "returned") and isinstance(price_cell.value, (int, float)):
+            if status_text in ("delivered", "partial_return", "returned") and isinstance(price_cell.value, (int, float)):
                 sales_revenue += price_cell.value
 
         net_profit = 0
@@ -908,9 +961,9 @@ def calc_business_indicators(
         for row in range(2, ws.max_row + 1):
             status_val = ws.cell(row=row, column=1).value
             status = str(status_val).strip().lower() if status_val is not None else ""
-            if status == "delivered":
+            if status in ("delivered", "partial_return"):
                 delivered_count += 1
-            if status == "returned":
+            if status in ("returned", "partial_return"):
                 returned_count += 1
             if status == "delivering":
                 delivering_count += 1
@@ -940,7 +993,7 @@ def calc_business_indicators(
                 log = None
 
             if price is not None and price != 0:
-                if status == "delivered":
+                if status in ("delivered", "partial_return"):
                     revenue_for_avg_check += price
                     orders_nonzero_price += 1
                 if comm is not None:
@@ -964,6 +1017,9 @@ def calc_business_indicators(
         gross_profit = sales_revenue + cost_price
         gross_profit_margin = (gross_profit / sales_revenue) * 100 if sales_revenue > 0 else 0
         operating_expenses = gross_profit - net_profit
+
+        if any(isinstance(cell.value, str) for cell in ws["J"][1:]):
+            cost_price = net_profit = gross_profit = net_profit_margin = gross_profit_margin = operating_expenses = None
 
         # Записываем результат
         ws["P1"] = "Общая выручка"

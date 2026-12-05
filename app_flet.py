@@ -2395,8 +2395,8 @@ def main(page: ft.Page) -> None:
                 continue
             labels.append(f"{MONTHS[month_value - 1][:3]} {str(year_value)[-2:]}")
             revenue_values.append(revenue or 0.0)
-            profit_values.append(profit or 0.0)
-            margin_values.append(margin or 0.0)
+            profit_values.append(profit)
+            margin_values.append(margin)
         return labels, revenue_values, profit_values, margin_values, latest_source_mtime
 
     def render_dashboard_chart(from_month: int, from_year: int, to_month: int, to_year: int) -> None:
@@ -2693,7 +2693,9 @@ def main(page: ft.Page) -> None:
                 fresh = f" · обновлено {built_at[8:10]}.{built_at[5:7]} в {built_at[11:16]}"
             dashboard_freshness.value = period + fresh
             revenue = as_float(metrics.get("Общая выручка")) or 0.0
-            profit = as_float(metrics.get("Чистая прибыль")) or 0.0
+            profit = as_float(metrics.get("Чистая прибыль"))
+            profit_color = None if profit is None else pal["good"] if profit >= 0 else pal["bad"]
+            cost = as_float(metrics.get("Итоговая себестоимость"))
             margin = as_float(metrics.get("Рентабельность по чистой прибыли (Net Profit Margin) %"))
             orders = metrics.get("Общее количество заказов")
             margin_color = pal["good"] if (margin or 0) >= 20 else pal["warn"] if (margin or 0) >= 5 else pal["bad"]
@@ -2714,10 +2716,10 @@ def main(page: ft.Page) -> None:
                     ("Возвраты", _format_number(returns), "", pal["bad"] if returns else None, "Возвраты"),
                 ]),
                 ("Экономика", [
-                    ("Себестоимость", dash_money(abs(as_float(metrics.get("Итоговая себестоимость")) or 0.0)), share(metrics.get("Итоговая себестоимость")), None, "Себестоимость"),
+                    ("Себестоимость", dash_money(abs(cost) if cost is not None else None), share(metrics.get("Итоговая себестоимость")), None, "Себестоимость"),
                     ("Валовая прибыль", dash_money(metrics.get("Валовая прибыль", metrics.get("COGS (валовая прибыль)"))), "", None, "Валовая прибыль"),
                     ("Операционные расходы", dash_money(metrics.get("Операционные расходы")), "", None, "Операционные расходы"),
-                    ("Чистая прибыль", dash_money(profit), "", pal["good"] if profit >= 0 else pal["bad"], "Чистая прибыль"),
+                    ("Чистая прибыль", dash_money(profit), "", profit_color, "Чистая прибыль"),
                 ]),
                 ("Расходы Ozon", [
                     ("Комиссии", dash_money(metrics.get("Комиссии Ozon сумма")), _format_percent(metrics.get("Комиссии Ozon %")), None, "Комиссии Ozon"),
@@ -2740,7 +2742,7 @@ def main(page: ft.Page) -> None:
             controls: list[ft.Control] = [
                 dash_stats_panel([
                     dash_stat("Выручка", dash_money(revenue), f"{_format_number(orders)} заказов"),
-                    dash_stat("Чистая прибыль", dash_money(profit), "после всех расходов", pal["good"] if profit >= 0 else pal["bad"]),
+                    dash_stat("Чистая прибыль", dash_money(profit), "см. комментарии к заказам" if profit is None else "после всех расходов", profit_color),
                     dash_stat("Маржа", _format_percent(margin), "чистая прибыль / выручка", margin_color),
                     dash_stat("Средний чек", dash_money(metrics.get("Средний чек")), "выручка / заказы"),
                 ]),

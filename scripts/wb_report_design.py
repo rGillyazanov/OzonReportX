@@ -54,12 +54,7 @@ def _n(value):
 
 
 def effect(row):
-    """Сколько строка детализации добавила к «Итого к оплате» (в сумме по всем строкам — ровно bankPaymentSum).
-    У возврата forPay положительный, но WB его забирает: сверено с bankPaymentSum на возвратах 11.2025."""
-    pay = -_n(row.get("forPay")) if str(row.get("sellerOperName") or "").strip().lower() == "возврат" else _n(row.get("forPay"))
-    return (pay - _n(row.get("deliveryService")) - _n(row.get("paidStorage"))
-            - _n(row.get("paidAcceptance")) - _n(row.get("deduction")) - _n(row.get("penalty"))
-            + _n(row.get("additionalPayment")) - _n(row.get("paymentSchedule")))
+    return float(finance.detail_payout(row))
 
 
 def scheme(office):
@@ -255,6 +250,7 @@ def profit_lines(summary, rows):
         ("Приёмка поставок", -float(summary.get("acceptance") or 0)),
         ("Удержания", -float(summary.get("deductions") or 0)),
         ("Штрафы", -float(summary.get("penalties") or 0)),
+        ("Кешбэк и комиссия за кешбэк", -float(summary.get("cashback") or 0)),
         ("Доплаты WB", float(summary.get("additional") or 0)),
         ("Досрочный вывод денег", -float(summary.get("fast_withdraw") or 0)),
     ]

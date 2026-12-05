@@ -320,9 +320,27 @@ def summarize(data, costs):
             "sales": len(sales), "returns": len(returns),
             "logistics": total("deliveryServiceSum"), "storage": total("paidStorageSum"),
             "acceptance": total("paidAcceptanceSum"), "deductions": total("deductionSum"),
-            "penalties": total("penaltySum"), "additional": total("additionalPaymentSum"),
+            "penalties": total("penaltySum"), "additional": -total("additionalPaymentSum"),
+            "cashback": sum((number(r.get("cashbackAmountSum") or 0) + number(r.get("cashbackCommissionChangeSum") or 0) for r in reports), Decimal(0)),
             "fast_withdraw": sum((number(row.get("paymentSchedule") or 0) for row in reports), Decimal(0)),
             "notes": notes, "missing": sorted(missing)}
+
+
+def detail_payout(row):
+    """Signed contribution of a detail row to WB bankPaymentSum."""
+    # Older snapshots can lack docTypeName. Ordinary sale/return rows carry the same operation name.
+    doc = row.get("docTypeName") if "docTypeName" in row else row.get("sellerOperName")
+    sign = -1 if str(doc).strip().lower() == "возврат" else 1
+
+    def amount(key):
+        return number(row.get(key) or 0)
+
+    by_document = amount("forPay") - amount("cashbackAmount") - amount("cashbackCommissionChange")
+    deductions = sum(amount(key) for key in (
+        "deliveryService", "paidStorage", "paidAcceptance", "deduction", "penalty",
+        "additionalPayment", "paymentSchedule",
+    ))
+    return sign * by_document - deductions
 
 
 def order_rows(data, costs):
@@ -344,15 +362,7 @@ def order_rows(data, costs):
                       "net_payout": Decimal(0), "date": None, "ops": set()}
             orders[srid] = entry
             order_seq.append(srid)
-        returning = str(row.get("sellerOperName") or "").strip().lower() == "возврат"
-        # У возврата forPay положительный, но WB его забирает (сверено с bankPaymentSum на возвратах 11.2025).
-        pay = -number(row.get("forPay", 0)) if returning else number(row.get("forPay", 0))
-        entry["net_payout"] += (pay - number(row.get("deliveryService", 0))
-                                 - number(row.get("paidStorage", 0)) - number(row.get("paidAcceptance", 0))
-                                 - number(row.get("deduction", 0)) - number(row.get("penalty", 0))
-                                 + number(row.get("additionalPayment", 0))
-                                 # Плата за досрочный вывод денег: WB вычитает её из «Итого к оплате».
-                                 - number(row.get("paymentSchedule") or 0))
+        entry["net_payout"] += detail_payout(row)
         operation = str(row.get("sellerOperName") or "").strip().lower()
         if operation in ("продажа", "возврат"):
             entry["ops"].add(operation)

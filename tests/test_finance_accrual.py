@@ -127,18 +127,72 @@ class AccrualTests(unittest.TestCase):
         self.assertEqual(metrics["Валовая прибыль"], 900)
         self.assertEqual(result["Расходы вне заказов"].max_row, 4)
 
-    def test_accrual_window_looks_ahead_21_days_past_month_end(self):
-        """Real data: the sale-with-commission accrual lands 2-19 days after shipment (median ~6),
-        not just for orders shipped at month-end — postings stay scoped to the calendar month, but
-        accruals must be fetched with a lookahead so this lag doesn't show up as "ожидает расчёта"."""
-        postings = [{"posting_number": "a", "status": "delivered", "__schema": "FBO",
-                     "products": [{"offer_id": "sku", "quantity": 1}]}]
-        with patch.object(monthly, "get_transactions_by_posting", return_value={}) as fetch, \
-                patch.object(monthly, "load_cost_map", return_value={}), \
-                patch.object(monthly, "_safe_save_excel", return_value="unused"):
-            monthly.to_excel(postings, "2026-08-01T00:00:00Z", "2026-08-31T23:59:59Z", 8, 2026,
-                             output_file="unused", session=Mock())
-        fetch.assert_called_once()
-        called_date_from, called_date_to = fetch.call_args.args[0], fetch.call_args.args[1]
-        self.assertEqual(called_date_from, "2026-08-01T00:00:00Z")
-        self.assertEqual(called_date_to, "2026-09-21T23:59:59+00:00")
+    def test_late_partial_return_uses_sku_quantity_and_keeps_account_fees_in_their_month(self):
+        from openpyxl import load_workbook
+        post = {"posting_number": "A", "status": "delivered",
+                "products": [{"sku": 42, "offer_id": "sku", "quantity": 2}]}
+        index = {"posting_accruals": [{"posting_number": "A", "accruals": [
+            {"accrual_date": "2025-09-22", "sku": 42, "quantity": 1, "seller_price": money(-500)}]}]}
+        sale = accrual("A", 800, 1000, -200)
+        refund = accrual("A", -400, -500, 100)
+        refund["posting"]["products"][0]["sku"] = 42
+        fee = {"accrued_category": "NON_ITEM", "non_item_fee": {"type_id": 12}, "total_amount": money(-60)}
+        def respond(url, **kwargs):
+            if url.endswith("/postings"):
+                self.assertEqual(kwargs["json"], {"posting_numbers": ["A"]})
+                return Mock(json=Mock(return_value=index))
+            rows = {"2025-08-31": [sale], "2025-09-22": [refund, fee]}
+            return Mock(json=Mock(return_value={"accruals": rows.get(kwargs["json"]["date"], []), "last_id": ""}))
+
+        session = Mock()
+        session.post.side_effect = respond
+        path = str(self.directory / "month.xlsx")
+        with patch.object(monthly, "load_cost_map", return_value={"sku": 150}):
+            monthly.to_excel([post], "2025-08-01", "2025-08-31", 8, 2025, path, session=session)
+        monthly.calc_business_indicators(path, ozon_promotion_cost_override=0, external_marketing_cost_override=0)
+        book = load_workbook(path)
+        self.addCleanup(book.close)
+        sheet = book["Заказы"]
+        self.assertEqual(sheet["A2"].value, "partial_return")
+        self.assertEqual([sheet[k].value for k in ("E2", "I2", "J2", "K2", "Q2", "Q23")],
+                         [1, 400, -150, 250, 250, 0])
+
+    def test_mixed_skus_restore_only_returned_cost(self):
+        items = [{"sku": 1, "offer_id": "cheap", "quantity": 1},
+                 {"sku": 2, "offer_id": "other", "quantity": 2}]
+        refund = {"is_return": True, "returned_skus": {"1"}, "returned_units": {"1": 1}}
+        # Fully returned SKU needs no purchase cost. The other two units cost 150 each.
+        self.assertEqual(monthly._sold_cost(items, [refund], {"other": 150}, True), (-300, 2))
+        refund["returned_units"] = {"1": None}
+        reason, quantity = monthly._sold_cost(items, [refund], {"other": 150}, True)
+        self.assertIsNone(quantity)
+        self.assertIn("количество", reason)
+
+    def test_cross_docking_without_postings(self):
+        from openpyxl import load_workbook
+        fee = {"accrued_category": "NON_ITEM", "non_item_fee": {"type_id": 12}, "total_amount": money(-60)}
+        session = self.session({"accruals": [fee], "last_id": ""})
+        path = str(self.directory / "empty.xlsx")
+        monthly.to_excel([], "2025-09-01", "2025-09-01", 9, 2025, path, session=session)
+        monthly.calc_business_indicators(path, ozon_promotion_cost_override=0, external_marketing_cost_override=0)
+        book = load_workbook(path)
+        self.addCleanup(book.close)
+        self.assertEqual(book["Заказы"]["Q2"].value, -60)
+        self.assertEqual(book["Заказы"]["Q23"].value, 60)
+
+    def test_missing_cost_preserves_revenue_and_marks_profit_unknown(self):
+        from openpyxl import load_workbook
+        path = str(self.directory / "missing.xlsx")
+        post = {"posting_number": "A", "status": "delivered", "products": [{"offer_id": "abc", "quantity": 1}]}
+        finances = {"A": [{"amount": 400, "accruals_for_sale": 500, "has_commission_data": True}]}
+        with patch.object(monthly, "get_transactions_by_posting", return_value=finances), \
+                patch.object(monthly, "load_cost_map", return_value={}):
+            monthly.to_excel([post], "2025-09-01", "2025-09-30", 9, 2025, path, session=Mock())
+        monthly.calc_business_indicators(path, ozon_promotion_cost_override=0, external_marketing_cost_override=0)
+        monthly.apply_report_design(path, title="Сентябрь")
+        book = load_workbook(path)
+        self.addCleanup(book.close)
+        self.assertEqual(book["Данные"]["Q1"].value, 500)
+        self.assertIn("abc", book["Данные"]["K2"].value)
+        self.assertIsNone(book["Данные"]["Q2"].value)
+        self.assertEqual(book["Сводка"]["C6"].value, "—")

@@ -31,6 +31,11 @@ def response(body, status=200):
 
 
 class FormulaTests(unittest.TestCase):
+    def test_whole_ruble_minimum_on_both_marketplaces(self):
+        from scripts.recommended_prices import compute_prices
+        self.assertEqual(compute_prices(100, 0, 0, 0.25, 0.30)[0], 134)
+        self.assertEqual(wp.price_for_margin(100, 0, 0, 0, 0.25), 134)
+
     def test_price_for_margin(self):
         # (250 + 150) / (1 − 0,40 − 0,03 − 0,25) = 400 / 0,32 = 1250
         self.assertEqual(wp.price_for_margin(250, 150, 0.40, 0.03, 0.25), 1250)
@@ -131,7 +136,7 @@ class BuildRowsTests(unittest.TestCase):
         self.assertAlmostEqual(row["margin"], row["profit"] / 1000)
         self.assertEqual(row["buyer_price"], 800)
         self.assertEqual(row["min_price"], 1250)          # 400 / (1 − 0,40 − 0,03 − 0,25)
-        self.assertEqual(row["desired_price"], round(400 / (1 - 0.40 - 0.03 - 0.30)))
+        self.assertEqual(row["desired_price"], 1482)
 
     def test_series_commission_for_article_without_sales(self):
         rows = [dict(sale("1101"), commissionPercent=38), dict(sale("1102"), commissionPercent=40),

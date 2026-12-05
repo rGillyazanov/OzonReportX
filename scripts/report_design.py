@@ -42,6 +42,7 @@ DATE = "DD.MM.YYYY"
 
 STATUS = {
     "delivered": "Доставлен", "cancelled": "Отменён", "returned": "Возврат", "delivering": "В пути",
+    "partial_return": "Частичный возврат",
     "awaiting_packaging": "Ожидает сборки", "ожидает расчёта": "Ожидает расчёта Ozon",
 }
 CAMPAIGN_STATE = {
@@ -142,8 +143,9 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
     ws.sheet_view.showGridLines = False
     widths(ws, {"A": 2, "B": 40, "C": 16, "D": 14, "E": 3, "F": 30, "G": 16, "H": 16, "I": 16, "J": 2})
     revenue = num(summary.get("Общая выручка")) or 0
-    profit = num(summary.get("Чистая прибыль")) or 0
-    delivered = [o for o in orders if o["raw_status"] == "delivered"]
+    profit = num(summary.get("Чистая прибыль"))
+    profit_color = MUTED if profit is None else PRIMARY if profit >= 0 else DANGER
+    delivered = [o for o in orders if o["raw_status"] in ("delivered", "partial_return")]
 
     ws["B2"] = f"Ozon · {title_month}"
     ws["B2"].font = Font(size=22, bold=True, color=TEXT)
@@ -157,8 +159,8 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
     owed = (num(settle["cost"][2]) or 0) + (num(settle["profit"][2]) or 0) if settled else None
     cards = [
         ("Выручка", revenue, RUB, f"{len(delivered)} доставленных заказов", PRIMARY_SOFT, TEXT),
-        ("Чистая прибыль", profit, RUB_SIGNED, "после всех расходов и себестоимости", PRIMARY_SOFT, PRIMARY if profit >= 0 else DANGER),
-        ("Маржа", profit / revenue if revenue else 0, PCT, "чистая прибыль / выручка", PRIMARY_SOFT, TEXT),
+        ("Чистая прибыль", profit if profit is not None else "—", RUB_SIGNED, "см. комментарии к заказам" if profit is None else "после всех расходов и себестоимости", PRIMARY_SOFT, profit_color),
+        ("Маржа", "—" if profit is None else profit / revenue if revenue else 0, PCT, "чистая прибыль / выручка", PRIMARY_SOFT, TEXT),
         ("Ozon ещё должен", owed if settled else "—", RUB,
          "сверка выплат ещё не проводилась" if not settled else
          "месяц закрыт выплатами" if settle["closed"] == "Да" else "по сверке выплат ниже",
@@ -182,9 +184,9 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
     section(ws, 9, "Из чего сложилась прибыль", span=3)
     commission = sum(o["commission"] or 0 for o in orders)
     logistics = sum(o["logistics"] or 0 for o in orders)
-    cost = sum(o["cost"] or 0 for o in orders)
+    cost = num(summary.get("Итоговая себестоимость"))
     # Как в отчёте: заказы, ожидающие расчёта Ozon (прибыль не число), в прибыль не входят.
-    accrued = sum(o["accrued"] or 0 for o in orders if o["profit"] is not None)
+    accrued = sum(o["accrued"] or 0 for o in orders if o["profit"] is not None or o["raw_status"] in ("delivered", "partial_return", "returned"))
     other_orders = accrued - revenue - commission - logistics
     promo = -(num(summary.get("Продвижение Ozon")) or 0)
     external = -(num(summary.get("Внешний маркетинг")) or 0)
@@ -209,18 +211,19 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
     for label, value in lines:
         ws[f"B{row}"], ws[f"C{row}"] = label, value
         ws[f"C{row}"].number_format = RUB if row == 11 else MONEY0
-        ws[f"D{row}"] = f"=IF($C$11=0,0,ABS(C{row})/$C$11)" if row > 11 else 1
+        if value is not None:
+            ws[f"D{row}"] = f"=IF($C$11=0,0,ABS(C{row})/$C$11)" if row > 11 else 1
         ws[f"D{row}"].number_format = PCT
         ws[f"D{row}"].font = Font(color=MUTED)
         for c in "BCD":
             ws[f"{c}{row}"].border = Border(bottom=thin)
         row += 1
     ws[f"B{row}"] = "Чистая прибыль"
-    ws[f"C{row}"] = f"=SUM(C11:C{row - 1})"
-    ws[f"D{row}"] = f"=IF($C$11=0,0,C{row}/$C$11)"
+    ws[f"C{row}"] = f"=SUM(C11:C{row - 1})" if profit is not None else "—"
+    ws[f"D{row}"] = f"=IF($C$11=0,0,C{row}/$C$11)" if profit is not None else None
     ws[f"C{row}"].number_format, ws[f"D{row}"].number_format = RUB_SIGNED, PCT
     for c in "BCD":
-        ws[f"{c}{row}"].font = Font(bold=True, size=12, color=PRIMARY if profit >= 0 else DANGER)
+        ws[f"{c}{row}"].font = Font(bold=True, size=12, color=profit_color)
         ws[f"{c}{row}"].fill = fill(PRIMARY_SOFT)
     check_row = row
     ws.conditional_formatting.add(f"D12:D{row - 1}", DataBarRule(start_type="num", start_value=0, end_type="num",
@@ -232,7 +235,7 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
     for o in orders:
         counts[o["status"]] += 1
     order_lines = [("Всего", len(orders))] + [(s, counts[s]) for s in
-                   ("Доставлен", "Отменён", "Возврат", "В пути", "Ожидает расчёта Ozon") if counts[s]]
+                   ("Доставлен", "Частичный возврат", "Отменён", "Возврат", "В пути", "Ожидает расчёта Ozon") if counts[s]]
     r = 10
     for label, value in order_lines:
         ws[f"F{r}"], ws[f"G{r}"] = label, value
@@ -309,6 +312,9 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
         a["qty"] += o["qty"] or 0
         a["revenue"] += o["price"] or 0
         a["profit"] += o["profit"] or 0
+    for o in delivered:
+        if o["profit"] is None:
+            by_article.pop(str(o["article"]), None)
     top = sorted(by_article.items(), key=lambda kv: kv[1]["profit"], reverse=True)
     heads = ["Товар", "Артикул", "Продано, шт", "", "Выручка", "Прибыль", "Маржа"]
     for c, text in zip("BCDEFGH", heads):
@@ -330,7 +336,7 @@ def build_summary(ws, title_month, created, orders, summary, payouts, settle, ch
         ws.conditional_formatting.add(f"G{row + 2}:G{end}", DataBarRule(start_type="num", start_value=0, end_type="max",
                                                                          color="7FB8AD", showValue=True))
     ws[f"B{end + 1}"] = (f"Топ-10 из {len(top)} товаров по прибыли с доставленных заказов. Все заказы — на листе «Заказы»."
-                         if top else "Доставленных заказов в этом месяце нет.")
+                         if top else "Нет доставленных заказов с известной прибылью.")
     ws[f"B{end + 1}"].font = Font(size=9, color=MUTED)
 
     ws.page_setup.orientation = "portrait"
