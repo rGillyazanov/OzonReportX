@@ -249,7 +249,7 @@ def merge_folder(
                         break
                 if status_col is not None:
                     df = df[
-                        df[status_col].astype(str).str.strip().str.lower() == DELIVERED_STATUS
+                        df[status_col].astype(str).str.strip().str.lower().isin((DELIVERED_STATUS, "partial_return"))
                     ].copy()
                 if df.empty:
                     continue

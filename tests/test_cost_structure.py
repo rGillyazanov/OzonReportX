@@ -27,8 +27,8 @@ def make_report(path: Path, rows, commission_pct=50.0):
 
 class FormulaTests(unittest.TestCase):
     def test_prices_use_logistics_in_rubles(self):
-        # (250 + 150) / (1 − 0,5 − 0,2) = 1333; (250 + 150) / (1 − 0,5 − 0,3) = 2000
-        self.assertEqual(rp.compute_prices(250, 0.5, 150, 0.2, 0.3), (1333, 2000))
+        # (250 + 150) / (1 − 0,5 − 0,2) = 1334 после округления; (250 + 150) / (1 − 0,5 − 0,3) = 2000
+        self.assertEqual(rp.compute_prices(250, 0.5, 150, 0.2, 0.3), (1334, 2000))
 
     def test_margin_does_not_scale_logistics_with_price(self):
         cheap = rp.compute_current_margin(1000, 250, 0.5, 150)

@@ -33,15 +33,22 @@ class AppPathsTests(unittest.TestCase):
 
     def test_packaged_app_keeps_data_in_documents_and_runs_scripts_with_itself(self):
         # Временная домашняя папка: на машине разработчика может лежать настоящий выбор папки с данными.
-        with tempfile.TemporaryDirectory() as home, patch.object(Path, "home", return_value=Path(home)), \
-             patch.object(sys, "frozen", True, create=True), \
-             patch.object(sys, "_MEIPASS", "/Applications/OzonReportX.app/Contents/Frameworks", create=True), \
-             patch.object(sys, "executable", "/Applications/OzonReportX.app/Contents/MacOS/OzonReportX"):
-            paths = reload()
-            self.assertEqual((paths.DATA_ROOT, paths.DATA_ROOT_SOURCE), (Path(home) / "Documents" / "OzonReportX", "default"))
-            self.assertEqual(paths.script_command("Monthly_sales_report.py", "--month", "9"), [
-                "/Applications/OzonReportX.app/Contents/MacOS/OzonReportX",
-                "/Applications/OzonReportX.app/Contents/Frameworks/scripts/Monthly_sales_report.py", "--month", "9"])
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            contents = home / "Applications" / "OzonReportX.app" / "Contents"
+            executable = contents / "MacOS" / "OzonReportX"
+            frameworks = contents / "Frameworks"
+            with (
+                patch.object(Path, "home", return_value=home),
+                patch.dict(os.environ, {"APPDATA": str(home / "AppData" / "Roaming")}),
+                patch.object(sys, "frozen", True, create=True),
+                patch.object(sys, "_MEIPASS", str(frameworks), create=True),
+                patch.object(sys, "executable", str(executable)),
+            ):
+                paths = reload()
+                self.assertEqual((paths.DATA_ROOT, paths.DATA_ROOT_SOURCE), (home / "Documents" / "OzonReportX", "default"))
+                self.assertEqual(paths.script_command("Monthly_sales_report.py", "--month", "9"), [
+                    str(executable), str(frameworks / "scripts" / "Monthly_sales_report.py"), "--month", "9"])
 
     def test_folder_chosen_in_settings_is_used_by_packaged_app_until_it_disappears(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -22,6 +22,25 @@ def report(**updates):
     return dict(row, **updates)
 
 
+class WbDetailFormulaTests(unittest.TestCase):
+    def test_detail_matches_signed_cash_flows_in_both_exports(self):
+        cases = [
+            ({"additionalPayment": -100}, 100),
+            ({"sellerOperName": "Добровольная компенсация при возврате",
+              "docTypeName": "Возврат", "forPay": 100}, -100),
+            ({"docTypeName": "Продажа", "forPay": 1000, "cashbackAmount": 50,
+              "cashbackCommissionChange": 5, "cashbackDiscount": 30}, 945),
+            ({"docTypeName": "Возврат", "forPay": 1000, "cashbackAmount": 50,
+              "cashbackCommissionChange": 5}, -945),
+        ]
+        for detail, expected in cases:
+            with self.subTest(detail=detail):
+                rows = [sale(forPay=0), dict(detail, srid=sale()["srid"])]
+                self.assertEqual(design.effect(detail), expected)
+                orders, _ = finance.order_rows({"details": rows}, {})
+                self.assertEqual(orders[0]["Сумма начисления"], expected)
+
+
 def sale(**updates):
     # Реальная продажа 1205: покупатель заплатил 1004 при цене продавца 1440, WB перечисляет 852,64.
     row = {"reportId": 1, "rrdId": 2, "currency": "RUB", "sellerOperName": "Продажа", "srid": "s1", "nmId": 1205,
