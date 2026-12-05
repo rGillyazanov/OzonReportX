@@ -6,14 +6,14 @@
 
 **Бесплатная программа для продавцов Ozon и Wildberries: прибыль, цены, акции, реклама и поставки — в одном окне на вашем компьютере.**
 
-[![Последний релиз](https://img.shields.io/github/v/release/Alator2001/OzonReportX?label=версия)](https://github.com/Alator2001/OzonReportX/releases/latest)
-[![Скачивания](https://img.shields.io/github/downloads/Alator2001/OzonReportX/total?label=скачиваний)](https://github.com/Alator2001/OzonReportX/releases)
+[![Последний релиз](https://img.shields.io/github/v/release/rGillyazanov/OzonReportX?label=версия)](https://github.com/rGillyazanov/OzonReportX/releases/latest)
+[![Скачивания](https://img.shields.io/github/downloads/rGillyazanov/OzonReportX/total?label=скачиваний)](https://github.com/rGillyazanov/OzonReportX/releases)
 [![Лицензия GPL-3.0](https://img.shields.io/github/license/Alator2001/OzonReportX?label=лицензия)](LICENSE)
 ![Windows и macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-готовая%20сборка-0E6B5C)
 
-### [⬇️ Скачать для Windows и macOS](https://github.com/Alator2001/OzonReportX/releases/latest)
+### [⬇️ Скачать для Windows и macOS](https://github.com/rGillyazanov/OzonReportX/releases/latest)
 
-Версия **3.5.0** · без установки Python · данные не покидают ваш компьютер
+Версия **3.5.1** · без установки Python · данные не покидают ваш компьютер
 
 </div>
 
@@ -66,7 +66,7 @@ OzonReportX сам загружает данные из кабинета Ozon (�
 
 ### Готовое приложение (проще всего)
 
-1. **Скачайте архив** со страницы [последнего релиза](https://github.com/Alator2001/OzonReportX/releases/latest):
+1. **Скачайте архив** со страницы [последнего релиза](https://github.com/rGillyazanov/OzonReportX/releases/latest):
    `OzonReportX-…-Windows.zip`, `OzonReportX-…-macOS-arm64.zip` (Mac на Apple M1–M4) или `…-macOS-x86_64.zip` (Mac на Intel).
    Python и библиотеки ставить не нужно — всё внутри.
 2. **Windows:** распакуйте архив в любую папку и запустите `OzonReportX.exe`. Если Windows покажет
